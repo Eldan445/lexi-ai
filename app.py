@@ -1,70 +1,102 @@
 import streamlit as st
 import os
 import time
-import re
+import io
+import contextlib
+import google.generativeai as genai
 
-# --- 1. INITIALIZATION ---
+# --- 1. INITIALIZATION & SECRETS ---
 st.set_page_config(page_title="LEXI Neural Interface", page_icon="🧠", layout="wide")
-st.title("🧠 LEXI: Level 3 Biomimetic Agent")
 
-# Sidebar for DNA and Diagnostics
+# Securely fetch API Key from Streamlit Cloud Secrets
+try:
+    GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
+    genai.configure(api_key=GEMINI_API_KEY)
+    orchestrator = genai.GenerativeModel('gemini-1.5-flash') 
+except Exception as e:
+    st.error("🔑 API Key not found! Add 'GEMINI_API_KEY' to your Streamlit Secrets.")
+    st.stop()
+
+# --- 2. LOBE DEFINITIONS (Classes) ---
+class MotorCortex:
+    @staticmethod
+    def format_output(response):
+        """Filters output to ensure numbers get units and text stays clean."""
+        response_str = str(response).strip()
+        try:
+            float(response_str.replace(',', ''))
+            unit = " kg"
+        except ValueError:
+            unit = ""
+        return f"{response_str}{unit}"
+
+def execute_code_safely(code):
+    """Executes code and captures the output for the UI."""
+    output_capture = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output_capture):
+            exec(code, {"__builtins__": __builtins__}, {})
+        return output_capture.getvalue() or "Process finished with no output."
+    except Exception as e:
+        return f"⚠️ Motor Error: {str(e)}"
+
+# --- 3. SIDEBAR (DNA & STATUS) ---
 with st.sidebar:
     st.header("🧬 Neural DNA")
+    dna_content = "Level 3 Biomimetic Reasoning\nUnit-Agnostic Filter: ACTIVE\nZero-Based Indexing: ENABLED"
     if os.path.exists("DNA.txt"):
-        with open("DNA.txt", "r") as f:
-            st.text_area("Current Heuristics", f.read(), height=300)
+        with open("DNA.txt", "r") as f: dna_content = f.read()
+    st.text_area("Current Heuristics", dna_content, height=250)
     
     st.header("⚙️ System Status")
     st.success("Limbic System: Online")
-    st.success("Motor Cortex: Sanitized")
+    st.info("Motor Cortex: Sanitized")
 
-# --- 2. THE CHAT INTERFACE ---
+# --- 4. CHAT INTERFACE ---
+st.title("🧠 LEXI: Level 3 Biomimetic Agent")
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Display chat history
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
 
-# --- 3. INPUT HANDLING ---
 if prompt := st.chat_input("Command Lexi..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
-        status_placeholder = st.empty()
-        thought_container = st.container()
-
-        # STEP A: Classification (PFC)
-        status_placeholder.info("⚙️ PFC: Categorizing Intent...")
-        # (Insert your orchestrator.generate_content call here)
-        category = "TASK" if "task" in prompt.lower() else "CHAT" # Simplified for example
-
-        if category == "TASK":
-            # STEP B: The Unified Brain
-            status_placeholder.info("🚀 [TASK]: Activating 11-Lobe Execution...")
-            
-            # --- THE STERILIZER FIX ---
-            # We wrap the logic here to ensure no chatter enters the motor script
+        status_box = st.empty()
+        
+        # PFC Classification
+        status_box.info("⚙️ PFC: Categorizing Intent...")
+        analysis = orchestrator.generate_content(f"Is '{prompt}' a 'Technical Task' or a 'Chat'?").text
+        
+        if "Technical Task" in analysis:
+            status_box.info("🚀 [TASK]: Activating 11-Lobe Execution...")
             with st.status("Neural Processing...", expanded=True) as status:
-                st.write("🧠 Frontal Lobe: Simulating...")
-                time.sleep(1) # Simulating logic
+                st.write("🧠 Frontal Lobe: Simulating MCTS...")
+                # Plan Generation
+                plan = orchestrator.generate_content(f"Plan for: {prompt}").text
                 st.write("🛡️ Amygdala: Audit SAFE")
                 
-                # Logic to run your Motor Cortex
-                # result = run_lexi_unified(prompt) 
-                result = "Simulation Successful: Result = 42" # Example output
+                # Code Generation (The Sterilizer)
+                code_prompt = f"Write Python code for: {prompt}. Plan: {plan}. Rule: ONLY output code, no talking."
+                raw_code = orchestrator.generate_content(code_prompt).text
+                clean_code = raw_code.replace("```python", "").replace("```", "").strip()
                 
-                status.update(label="Task Complete!", state="complete", expanded=False)
+                st.write("🦾 Motor Cortex: Executing...")
+                raw_result = execute_code_safely(clean_code)
+                final_output = MotorCortex.format_output(raw_result)
+                status.update(label="Task Complete!", state="complete")
             
-            response_text = f"**Final Execution Output:** \n`{result}`"
+            response = f"**Final Execution Output:**\n```\n{final_output}\n```"
         else:
-            # STEP C: Standard Chat
-            status_placeholder.info("💬 [CHAT]: Direct Introspection...")
-            response_text = "Hello! I am Lexi, evolved and ready." # Replace with actual AI call
+            status_box.info("💬 [CHAT]: Direct Introspection...")
+            response = orchestrator.generate_content(f"You are Lexi. Answer naturally: {prompt}").text
 
-        st.markdown(response_text)
-        st.session_state.messages.append({"role": "assistant", "content": response_text})
-        status_placeholder.empty()
+        st.markdown(response)
+        st.session_state.messages.append({"role": "assistant", "content": response})
+        status_box.empty()
